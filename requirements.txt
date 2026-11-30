@@ -1,0 +1,5 @@
+fastapi[standard]
+sqlalchemy
+strawberry-graphql[fastapi]
+pytest
+httpx

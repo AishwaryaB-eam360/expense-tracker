@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Expense Tracker</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border-bottom: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+    form, .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 1rem 0; }
+    #message { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Expense Tracker</h1>
+
+  <h2>Add an expense</h2>
+  <form id="expense-form">
+    <input id="amount" type="number" step="0.01" placeholder="Amount" required>
+    <input id="description" placeholder="Description" required>
+    <input id="spent-on" type="date" required>
+    <select id="category" required></select>
+    <button>Add</button>
+  </form>
+  <p id="message"></p>
+
+  <h2>Expenses</h2>
+  <table>
+    <thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th></th></tr></thead>
+    <tbody id="expenses"></tbody>
+  </table>
+
+  <h2>Monthly summary</h2>
+  <div class="row">
+    <input id="month" type="month" value="2026-03">
+    <button id="show-summary">Show</button>
+  </div>
+  <table>
+    <thead><tr><th>Category</th><th>Total</th><th>Share</th></tr></thead>
+    <tbody id="summary"></tbody>
+  </table>
+
+  <script>
+    const byId = (id) => document.getElementById(id);
+
+    // Add one table row; textContent keeps user text from being read as HTML.
+    function addRow(tbody, values) {
+      const row = tbody.insertRow();
+      for (const value of values) row.insertCell().textContent = value;
+      return row;
+    }
+
+    // GraphQL: one POST to /graphql with the query in the body.
+    async function graphql(query, variables) {
+      const response = await fetch("/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      });
+      return response.json();
+    }
+
+    // REST: fill the dropdown from GET /categories.
+    async function loadCategories() {
+      const categories = await (await fetch("/categories")).json();
+      for (const category of categories) {
+        byId("category").add(new Option(category.name, category.id));
+      }
+    }
+
+    // GraphQL: the table asks for exactly the fields it shows.
+    async function loadExpenses() {
+      const answer = await graphql("{ expenses { id amount description spentOn category { name } } }");
+      const tbody = byId("expenses");
+      tbody.replaceChildren();
+      for (const e of answer.data.expenses) {
+        const row = addRow(tbody, [e.spentOn, e.description, e.category.name, e.amount.toFixed(2)]);
+        const button = document.createElement("button");
+        button.textContent = "Delete";
+        button.onclick = () => deleteExpense(e.id);
+        row.insertCell().append(button);
+      }
+    }
+
+    // GraphQL mutation with a variable.
+    async function deleteExpense(id) {
+      await graphql("mutation ($id: Int!) { deleteExpense(id: $id) }", { id });
+      refresh();
+    }
+
+    // REST: POST /expenses; a 422 or 404 answer is shown under the form.
+    async function addExpense(event) {
+      event.preventDefault();
+      const response = await fetch("/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Number(byId("amount").value),
+          description: byId("description").value,
+          spent_on: byId("spent-on").value,
+          category_id: Number(byId("category").value),
+        }),
+      });
+      if (response.ok) {
+        byId("message").textContent = "";
+        event.target.reset();
+        refresh();
+      } else {
+        const error = await response.json();
+        const detail = error.detail;
+        byId("message").textContent = Array.isArray(detail) ? detail[0].msg : detail;
+      }
+    }
+
+    // REST: GET /summary?month=YYYY-MM.
+    async function loadSummary() {
+      const response = await fetch("/summary?month=" + byId("month").value);
+      const tbody = byId("summary");
+      tbody.replaceChildren();
+      if (!response.ok) return;
+      const summary = await response.json();
+      for (const c of summary.categories) {
+        addRow(tbody, [c.category, c.total.toFixed(2), c.percentage + "%"]);
+      }
+      addRow(tbody, ["Total", summary.total.toFixed(2), ""]);
+    }
+
+    function refresh() {
+      loadExpenses();
+      loadSummary();
+    }
+
+    byId("expense-form").addEventListener("submit", addExpense);
+    byId("show-summary").addEventListener("click", loadSummary);
+    loadCategories();
+    refresh();
+  </script>
+</body>
+</html>
