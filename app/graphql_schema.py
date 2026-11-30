@@ -14,13 +14,22 @@ from app.routes import find_expenses
 from app.schemas import ExpenseCreate
 
 
+def sort_by_date(expenses, descending: bool = False):
+    """Return the expenses sorted by date; newest first when descending."""
+    return sorted(expenses, key=lambda expense: expense.spent_on, reverse=descending)
+
+
 @strawberry.type(name="Category")
 class CategoryType:
     """A category as GraphQL shows it."""
 
     id: int
     name: str
-    expenses: list["ExpenseType"]
+
+    @strawberry.field
+    def expenses(self, descending: bool = False) -> list["ExpenseType"]:
+        """Return this category's expenses sorted by date."""
+        return sort_by_date(self.expenses, descending)
 
 
 @strawberry.type(name="Expense")
@@ -32,6 +41,11 @@ class ExpenseType:
     description: str
     spent_on: date
     category: CategoryType
+
+    @strawberry.field
+    def category_name(self) -> str:
+        """The name of this expense's category, as a flat field."""
+        return self.category.name
 
 
 @strawberry.input
@@ -55,10 +69,12 @@ class Query:
         category_id: int | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
+        descending: bool = False,
     ) -> list[ExpenseType]:
-        """Return the expenses, narrowed by any filters that were given."""
+        """Return the expenses, narrowed by any filters and sorted by date."""
         db: Session = info.context["db"]
-        return find_expenses(db, category_id, from_date, to_date)
+        expenses = find_expenses(db, category_id, from_date, to_date)
+        return sort_by_date(expenses, descending)
 
     @strawberry.field
     def categories(self, info: strawberry.Info) -> list[CategoryType]:
