@@ -1,6 +1,7 @@
 """The GraphQL API, built with Strawberry on the same models and session as REST."""
 
 from datetime import date
+from enum import Enum
 
 import strawberry
 from fastapi import Depends
@@ -14,9 +15,29 @@ from app.routes import find_expenses
 from app.schemas import ExpenseCreate
 
 
-def sort_by_date(expenses, descending: bool = False):
-    """Return the expenses sorted by date; newest first when descending."""
-    return sorted(expenses, key=lambda expense: expense.spent_on, reverse=descending)
+@strawberry.enum
+class SortDirection(Enum):
+    ASC = "ASC"
+    DESC = "DESC"
+
+
+@strawberry.input
+class ExpenseOrderByInput:
+    id: SortDirection | None = None
+    amount: SortDirection | None = None
+    description: SortDirection | None = None
+    spent_on: SortDirection | None = None
+    category_id: SortDirection | None = None
+
+
+def sort_expenses(expenses, order_by: ExpenseOrderByInput | None = None):
+    """Return the expenses sorted by the field the client chose; unchanged otherwise."""
+    if order_by is None:
+        return expenses
+    for field, direction in strawberry.asdict(order_by).items():
+        if direction is not None:
+            return sorted(expenses, key=lambda expense: getattr(expense, field), reverse=direction == SortDirection.DESC)
+    return expenses
 
 
 @strawberry.type(name="Category")
@@ -27,9 +48,9 @@ class CategoryType:
     name: str
 
     @strawberry.field
-    def expenses(self, descending: bool = False) -> list["ExpenseType"]:
-        """Return this category's expenses sorted by date."""
-        return sort_by_date(self.expenses, descending)
+    def expenses(self, order_by: ExpenseOrderByInput | None = None) -> list["ExpenseType"]:
+        """Return this category's expenses, sorted."""
+        return sort_expenses(self.expenses, order_by)
 
 
 @strawberry.type(name="Expense")
@@ -69,12 +90,12 @@ class Query:
         category_id: int | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
-        descending: bool = False,
+        order_by: ExpenseOrderByInput | None = None,
     ) -> list[ExpenseType]:
-        """Return the expenses, narrowed by any filters and sorted by date."""
+        """Return the expenses, narrowed by any filters and sorted."""
         db: Session = info.context["db"]
         expenses = find_expenses(db, category_id, from_date, to_date)
-        return sort_by_date(expenses, descending)
+        return sort_expenses(expenses, order_by)
 
     @strawberry.field
     def categories(self, info: strawberry.Info) -> list[CategoryType]:
